@@ -653,6 +653,11 @@ app.get('/api/student/admission-letter', student, (req, res) =>
   res.json({ student: enrichStudent(meStudent(req)), settings: db.settings }));
 
 // ---------- Static + boot ----------
+app.use((err, req, res, next) => {
+  console.error('[knp] error', req.method, req.path, err && err.stack || err);
+  if (res.headersSent) return next(err);
+  res.status(500).json({ error: 'Internal server error' });
+});
 app.use(express.static(path.join(__dirname, 'webroot')));
 app.get('*', (req, res) => {
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found' });
