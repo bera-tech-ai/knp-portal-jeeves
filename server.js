@@ -8,6 +8,11 @@ const { buildSeed } = require('./seed');
 const app = express();
 const PORT = process.env.PORT || 3000;
 app.use(express.json({ limit: '1mb' }));
+let ready = false;
+app.use((req, res, next) => {
+  if (!ready && req.path.startsWith('/api/')) return res.status(503).json({ error: 'System starting, try again in a few seconds.' });
+  next();
+});
 
 // ---------- Persistence: Neon Postgres JSONB document, file fallback ----------
 let db = null; // in-memory state
@@ -18,7 +23,7 @@ let saveTimer = null;
 async function loadState() {
   if (process.env.DATABASE_URL) {
     const { Pool } = require('pg');
-    pgPool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 3 });
+    pgPool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 3, connectionTimeoutMillis: 15000 });
     await pgPool.query('CREATE SCHEMA IF NOT EXISTS knp_portal');
     await pgPool.query('CREATE TABLE IF NOT EXISTS knp_portal.state (id int PRIMARY KEY, doc jsonb NOT NULL, updated_at timestamptz DEFAULT now())');
     const r = await pgPool.query('SELECT doc FROM knp_portal.state WHERE id = 1');
@@ -653,6 +658,14 @@ app.get('*', (req, res) => {
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found' });
   res.sendFile(path.join(__dirname, 'webroot', 'index.html'));
 });
-loadState().then(() => {
-  app.listen(PORT, '0.0.0.0', () => console.log('[knp] Kitale National Polytechnic Portal on port ' + PORT));
-}).catch((e) => { console.error('[knp] boot failed:', e); process.exit(1); });
+app.listen(PORT, '0.0.0.0', () => console.log('[knp] Kitale National Polytechnic Portal on port ' + PORT));
+(async () => {
+  for (let attempt = 1; ; attempt++) {
+    try { await loadState(); ready = true; console.log('[knp] ready'); break; }
+    catch (e) {
+      console.error('[knp] state load attempt ' + attempt + ' failed:', e.message);
+      if (pgPool) { try { await pgPool.end(); } catch (x) {} pgPool = null; }
+      await new Promise((r) => setTimeout(r, Math.min(30000, attempt * 5000)));
+    }
+  }
+})();
